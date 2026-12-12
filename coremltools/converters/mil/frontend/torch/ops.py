@@ -5082,7 +5082,8 @@ def _unique2(context, node):
         # NaNs can disrupt the ordering of the other values in argsort.
         # Keep sorted numeric indices, then append each NaN in input order.
         is_nan = mb.not_equal(x=x_flatten, y=x_flatten)
-        keys = mb.select(cond=is_nan, a=0.0, b=x_flatten)
+        zero = nptype_from_builtin(x_flatten.dtype)(0)
+        keys = mb.select(cond=is_nan, a=zero, b=x_flatten)
         order = mb.argsort(x=keys, ascending=True)
         nan_mask = mb.cast(x=is_nan, dtype="int32")
         numeric = mb.sub(x=1, y=mb.gather(x=nan_mask, indices=order))

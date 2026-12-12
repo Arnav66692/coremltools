@@ -9719,6 +9719,20 @@ class TestUnique(TorchBaseTest):
             compute_unit=compute_unit,
         )
 
+    def test_half_with_nan(self):
+        class Model(nn.Module):
+            def forward(self, x):
+                return torch.unique(x.half(), return_inverse=True, return_counts=True)
+
+        self.run_compare_torch(
+            torch.tensor([3.25, float("nan"), 3.25, 2.0, float("nan")]),
+            Model(),
+            input_as_shape=False,
+            frontend=TorchFrontend.TORCHSCRIPT,
+            backend=("mlprogram", "fp16"),
+            compute_unit=ct.ComputeUnit.CPU_ONLY,
+        )
+
 
 class TestFlip(TorchBaseTest):
     @pytest.mark.parametrize(
