@@ -9688,6 +9688,11 @@ class TestUnique(TorchBaseTest):
             frontends,
             (
                 [1, 2, 3, 2, 2, 3, 99, -1, 1],
+                [1.25, -2.75, 1.25, 0.5, -2.75, 1.0, 0.0, 1.75],
+                [3.25, float("nan"), 3.25, 2.0, float("nan")],
+                [float("nan"), float("inf"), float("nan"), -float("inf"), float("inf")],
+                [float("nan"), float("nan")],
+                [3.25],
                 [[1, 2, 3, 100], [3, 2, 99, 1]],
             ),
             (True, False),

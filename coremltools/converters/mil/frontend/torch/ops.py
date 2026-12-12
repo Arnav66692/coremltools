@@ -5076,50 +5076,45 @@ def _unique2(context, node):
 
     x_flatten = mb.reshape(x=x, shape=[-1])
 
-    # Sort flattened input
-    indices = mb.argsort(x=x_flatten, ascending=True)
-    x_sorted = mb.gather_along_axis(x=x_flatten, indices=indices)
+    length = mb.shape(x=x_flatten)
+    positions = mb.range_1d(start=0, end=mb.squeeze(x=length), step=1)
+    if types.is_float(x_flatten.dtype):
+        # NaNs can disrupt the ordering of the other values in argsort.
+        # Keep sorted numeric indices, then append each NaN in input order.
+        is_nan = mb.not_equal(x=x_flatten, y=x_flatten)
+        keys = mb.select(cond=is_nan, a=0.0, b=x_flatten)
+        order = mb.argsort(x=keys, ascending=True)
+        nan_mask = mb.cast(x=is_nan, dtype="int32")
+        numeric = mb.sub(x=1, y=mb.gather(x=nan_mask, indices=order))
+        keep = mb.concat(values=[numeric, nan_mask], axis=0)
+        candidates = mb.concat(values=[order, positions], axis=0)
+        indices = mb.gather(x=candidates, indices=mb.squeeze(x=mb.non_zero(x=keep), axes=[1]))
+    else:
+        indices = mb.argsort(x=x_flatten, ascending=True)
+    x_sorted = mb.gather(x=x_flatten, indices=indices)
 
-    # Subtract n_th+1 element from n_th element
-    neg_inf = np.float32(-np.inf)
-    x_sorted = mb.cast(x=x_sorted, dtype="fp32")
-    x_sorted_shifted  = mb.pad(x=x_sorted, pad=[1, 0], constant_val=neg_inf)
-    x_sorted_padded = mb.pad(x=x_sorted, pad=[0, 1], mode="replicate")
-    diff = mb.sub(x=x_sorted_padded, y=x_sorted_shifted)
-
-    # Get non-zero element after subtraction to determine unique values
-    non_zero_indices = mb.non_zero(x=diff)
-    unique_values_unsqueeze = mb.gather(x=x_sorted, indices=non_zero_indices)
-    unique_values = mb.squeeze(x = unique_values_unsqueeze)
-
-    # Add unique values to output and see if we're done.
+    # Adjacent unequal values start a new run in sorted order. Always
+    # start the first run explicitly, including for infinities and singletons.
+    prev = mb.maximum(x=mb.sub(x=positions, y=1), y=0)
+    different = mb.not_equal(x=x_sorted, y=mb.gather(x=x_sorted, indices=prev))
+    starts_run = mb.logical_or(x=mb.equal(x=positions, y=0), y=different)
+    starts = mb.non_zero(x=starts_run)
+    unique_values = mb.squeeze(x=mb.gather(x=x_sorted, indices=starts), axes=[1])
     context.add(unique_values, torch_name=node.outputs[0])
-    if return_counts.val is False and return_inverse.val is False:
-        # only the unique values are needed
-        return
 
-    # Calculate a UxN boolean tensor, where:
-    #     U - number of unique values
-    #     N - number of input elements
-    num_unique_values = mb.shape(x=unique_values)
-    x_tile = mb.tile(x=x_flatten, reps=num_unique_values)
-    tile_shape = mb.concat(values=(num_unique_values, mb.shape(x=x_flatten)), axis=0)
-    x_tile = mb.reshape(x=x_tile, shape=tile_shape)
-    unique_values_unsqueeze = mb.cast(x=unique_values_unsqueeze, dtype="int32")
-    x_tile, unique_values_unsqueeze = promote_input_dtypes([x_tile, unique_values_unsqueeze])
-    diff = mb.sub(x=x_tile, y=unique_values_unsqueeze)
-    bool_tensor = mb.logical_not(x=mb.cast(x=diff, dtype="bool"))
+    if return_inverse.val:
+        # Undo the sorting permutation after assigning a group to each element.
+        groups = mb.cumsum(x=mb.cast(x=starts_run, dtype="int32"), axis=0)
+        groups = mb.sub(x=groups, y=1)
+        inverse = mb.scatter(data=positions, indices=indices, updates=groups, mode="update")
+        inverse = mb.reshape(x=inverse, shape=mb.shape(x=x))
+        context.add(inverse, torch_name=node.outputs[1])
 
-    if return_inverse.val is True:
-        # Get indices
-        range = mb.range_1d(start=0, end=mb.squeeze(x=num_unique_values), step=1)
-        indices = mb.matmul(x=range, y=mb.cast(x=bool_tensor, dtype="int32"))
-        indices = mb.reshape(x=indices, shape=mb.shape(x=x))
-        context.add(indices, torch_name=node.outputs[1])
-
-    if return_counts.val is True:
-        # Get counts
-        counts = mb.reduce_sum(x=mb.cast(x=bool_tensor, dtype='int32'), axes=(-1,))
+    if return_counts.val:
+        starts = mb.squeeze(x=starts, axes=[1])
+        boundaries = mb.concat(values=[starts, length], axis=0)
+        ends = mb.slice_by_index(x=boundaries, begin=[1], end=[0], end_mask=[True])
+        counts = mb.sub(x=ends, y=starts)
         context.add(counts, torch_name=node.outputs[2])
 
 
